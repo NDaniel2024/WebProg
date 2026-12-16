@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+  <meta charset="UTF-8">
+  <title>Node.js + MongoDB Webshop</title>
+  <style>
+    body { font-family: 'Segoe UI', sans-serif; background: #f4f6f9; margin: 0; padding: 20px; color: #333; }
+    .container { max-width: 1200px; margin: auto; display: grid; grid-template-columns: 3fr 1fr; gap: 20px; }
+    
+    .admin-box { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); margin-bottom: 20px; }
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+    input { padding: 10px; border: 1px solid #ccc; border-radius: 4px; }
+    button { padding: 10px 15px; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; }
+    .btn-primary { background: #28a745; color: white; }
+    .btn-warning { background: #ffc107; color: #222; }
+    .btn-danger { background: #dc3545; color: white; }
+    .btn-cart { background: #007bff; color: white; width: 100%; margin-top: 10px; }
+    .btn-cancel { background: #6c757d; color: white; display: none; }
+
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 15px; }
+    .card { background: white; border-radius: 8px; overflow: hidden; box-shadow: 0 2px 5px rgba(0,0,0,0.1); display: flex; flex-direction: column; }
+    .card img { width: 100%; height: 150px; object-fit: cover; background: #eee; }
+    .card-body { padding: 15px; flex: 1; display: flex; flex-direction: column; justify-content: space-between; }
+    .price { font-size: 1.2em; font-weight: bold; color: #28a745; margin: 5px 0; }
+    .category { font-size: 0.8em; color: #777; text-transform: uppercase; }
+    .admin-actions { display: flex; gap: 5px; margin-top: 10px; }
+    .admin-actions button { flex: 1; padding: 6px; font-size: 0.85em; }
+
+    .cart-box { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); height: fit-content; position: sticky; top: 20px; }
+    .cart-item { display: flex; justify-content: space-between; border-bottom: 1px solid #eee; padding: 8px 0; font-size: 0.9em; }
+    .total { font-size: 1.2em; font-weight: bold; margin-top: 15px; text-align: right; }
+  </style>
+</head>
+<body>
+
+<div class="container">
+  <div>
+    <div class="admin-box">
+      <h3 id="formTitle">Új termék hozzáadása</h3>
+      <input type="hidden" id="editId">
+      <div class="form-grid">
+        <input type="text" id="nev" placeholder="Termék neve (pl. Gamer Egér)">
+        <input type="number" id="ar" placeholder="Ár (Ft)">
+        <input type="text" id="kategoria" placeholder="Kategória (pl. Elektronika)">
+        <input type="text" id="kepUrl" placeholder="Kép URL (opcionális)">
+        <button class="btn-primary" id="saveBtn" onclick="termekMentese()">Hozzáadás</button>
+        <button class="btn-cancel" id="cancelBtn" onclick="szerkesztesMegse()">Mégse</button>
+      </div>
+    </div>
+
+    <h2>Termékkínálat</h2>
+    <div class="grid" id="termekLista"></div>
+  </div>
+
+  <div class="cart-box">
+    <h3>Kosár</h3>
+    <div id="kosarLista"><p style="color:#777;">A kosár üres.</p></div>
+    <div class="total" id="osszeg">Összesen: 0 Ft</div>
+    <button class="btn-primary" style="width: 100%; margin-top: 10px;" onclick="rendeles()">Megrendelés</button>
+  </div>
+</div>
+
+<script>
+  let osszesTermek = [];
+  let kosar = [];
+
+  async function betoltes() {
+    const res = await fetch('/api/termekek');
+    osszesTermek = await res.json();
+    megjelenites();
+  }
+
+  function megjelenites() {
+    const lista = document.getElementById('termekLista');
+    lista.innerHTML = '';
+
+    osszesTermek.forEach(t => {
+      const kep = t.kepUrl || 'https://placehold.co/300x200?text=Nincs+kep';
+      lista.innerHTML += `
+        <div class="card">
+          <img src="${kep}" alt="${t.nev}">
+          <div class="card-body">
+            <div>
+              <div class="category">${t.kategoria}</div>
+              <h4 style="margin: 5px 0;">${t.nev}</h4>
+              <div class="price">${t.ar.toLocaleString()} Ft</div>
+            </div>
+            <div>
+              <button class="btn-cart" onclick="kosarba('${t._id}')">Kosárba</button>
+              <div class="admin-actions">
+                <button class="btn-warning" onclick="szerkesztesInditasa('${t._id}')">Módosít</button>
+                <button class="btn-danger" onclick="torles('${t._id}')">Töröl</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    });
+  }
+
+  async function termekMentese() {
+    const id = document.getElementById('editId').value;
+    const adat = {
+      nev: document.getElementById('nev').value,
+      ar: Number(document.getElementById('ar').value),
+      kategoria: document.getElementById('kategoria').value || 'Általános',
+      kepUrl: document.getElementById('kepUrl').value || 'https://placehold.co/300x200?text=Termek'
+    };
+
+    if (!adat.nev || !adat.ar) {
+      alert('A név és az ár megadása kötelező!');
+      return;
+    }
+
+    if (id) {
+      await fetch(`/api/termekek/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(adat)
+      });
+    } else {
+      await fetch('/api/termekek', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(adat)
+      });
+    }
+
+    szerkesztesMegse();
+    betoltes();
+  }
+
+  function szerkesztesInditasa(id) {
+    const termek = osszesTermek.find(t => t._id === id);
+    document.getElementById('editId').value = termek._id;
+    document.getElementById('nev').value = termek.nev;
+    document.getElementById('ar').value = termek.ar;
+    document.getElementById('kategoria').value = termek.kategoria;
+    document.getElementById('kepUrl').value = termek.kepUrl;
+
+    document.getElementById('formTitle').innerText = 'Termék módosítása / cseréje';
+    document.getElementById('saveBtn').innerText = 'Változások mentése';
+    document.getElementById('cancelBtn').style.display = 'inline-block';
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function szerkesztesMegse() {
+    document.getElementById('editId').value = '';
+    document.getElementById('nev').value = '';
+    document.getElementById('ar').value = '';
+    document.getElementById('kategoria').value = '';
+    document.getElementById('kepUrl').value = '';
+
+    document.getElementById('formTitle').innerText = 'Új termék hozzáadása';
+    document.getElementById('saveBtn').innerText = 'Hozzáadás';
+    document.getElementById('cancelBtn').style.display = 'none';
+  }
+
+  async function torles(id) {
+    if (!confirm('Biztosan törlöd ezt a terméket?')) return;
+    await fetch(`/api/termekek/${id}`, { method: 'DELETE' });
+    betoltes();
+  }
+
+  function kosarba(id) {
+    const termek = osszesTermek.find(t => t._id === id);
+    kosar.push(termek);
+    kosarFrissites();
+  }
+
+  function kosarFrissites() {
+    const lista = document.getElementById('kosarLista');
+    const osszegElem = document.getElementById('osszeg');
+    
+    if (kosar.length === 0) {
+      lista.innerHTML = '<p style="color:#777;">A kosár üres.</p>';
+      osszegElem.innerText = 'Összesen: 0 Ft';
+      return;
+    }
+
+    let vegosszeg = 0;
+    lista.innerHTML = '';
+    kosar.forEach((item, index) => {
+      vegosszeg += item.ar;
+      lista.innerHTML += `
+        <div class="cart-item">
+          <span>${item.nev}</span>
+          <span>${item.ar.toLocaleString()} Ft <b style="color:red;cursor:pointer;" onclick="kosarbolTorol(${index})">×</b></span>
+        </div>
+      `;
+    });
+    osszegElem.innerText = `Összesen: ${vegosszeg.toLocaleString()} Ft`;
+  }
+
+  function kosarbolTorol(index) {
+    kosar.splice(index, 1);
+    kosarFrissites();
+  }
+
+  function rendeles() {
+    if (kosar.length === 0) return alert('Üres a kosarad!');
+    alert('Köszönjük a rendelést!');
+    kosar = [];
+    kosarFrissites();
+  }
+
+  betoltes();
+</script>
+</body>
+</html>
